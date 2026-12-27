@@ -1,0 +1,126 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: verid-postgres
+    restart: unless-stopped
+    mem_limit: 512m
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-veri_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-verid}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./backend/migrations:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-veri_user} -d ${POSTGRES_DB:-verid}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: verid-redis
+    restart: unless-stopped
+    mem_limit: 256m
+    command: redis-server --appendonly yes --maxmemory 192mb --maxmemory-policy noeviction
+    ports:
+      - "6379:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  ai-service:
+    build:
+      context: ./ai-service
+    container_name: verid-ai
+    restart: unless-stopped
+    mem_limit: 1024m
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ./backend
+    container_name: verid-backend
+    restart: unless-stopped
+    mem_limit: 384m
+    env_file:
+      - .env
+    environment:
+      NODE_OPTIONS: --max-old-space-size=300
+      DATABASE_URL: postgresql://${POSTGRES_USER:-veri_user}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-verid}
+      REDIS_URL: redis://redis:6379
+      AI_SERVICE_URL: http://ai-service:8000
+    ports:
+      - "4000:4000"
+    volumes:
+      - encrypted_storage:/app/storage/encrypted
+      - ./backend/keys:/app/keys:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      ai-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:4000/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  worker:
+    build:
+      context: ./backend
+    container_name: verid-worker
+    restart: unless-stopped
+    mem_limit: 384m
+    command: ["npm", "run", "start:worker"]
+    env_file:
+      - .env
+    environment:
+      NODE_OPTIONS: --max-old-space-size=256
+      DATABASE_URL: postgresql://${POSTGRES_USER:-veri_user}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-verid}
+      REDIS_URL: redis://redis:6379
+      AI_SERVICE_URL: http://ai-service:8000
+    volumes:
+      - encrypted_storage:/app/storage/encrypted
+      - ./backend/keys:/app/keys:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      ai-service:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./frontend
+    container_name: verid-frontend
+    restart: unless-stopped
+    mem_limit: 256m
+    ports:
+      - "5173:5173"
+    environment:
+      NODE_OPTIONS: --max-old-space-size=200
+      VITE_API_URL: ${VITE_API_URL:-http://localhost:4000}
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  redisdata:
+  encrypted_storage:

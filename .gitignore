@@ -1,0 +1,33 @@
+# Dependencies
+node_modules/
+.venv/
+venv/
+ai-service/.venv/
+__pycache__/
+*.pyc
+
+# Build outputs
+dist/
+build/
+.vite/
+
+# Environment files (keep .env.example)
+.env
+.env.*
+!.env.example
+
+# Private keys & cryptographic material
+backend/keys/
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Uploaded & encrypted files
+storage/
+backend/storage/
+uploads/
+backups/
+
+# Logs
+*.log
